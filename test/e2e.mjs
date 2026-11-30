@@ -272,8 +272,8 @@ try {
   // Wipe and retake one point: uploads a job file, starts it without auto-levelling,
   // follows it to the end, reads the log again and judges the new readings.
   await bed.getByText('Connected', { exact: true }).waitFor({ timeout: 10000 })
-  await bed.getByRole('button', { name: 'Wipe the nozzle and retake this point' }).click()
-  await bed.getByText(/Experimental: this has not been run/).waitFor()
+  await bed.getByRole('button', { name: 'Retake this point' }).click()
+  await bed.getByText(/cannot wipe the nozzle first/).waitFor()
   await bed.getByRole('button', { name: 'Start the retake' }).click()
   await bed.locator('.job', { hasText: 'Retake: 1 point' }).waitFor()
   await bed.locator('.job', { hasText: /retaken z 0\.410 mm \(5 readings/ }).waitFor({ timeout: 90000 })
@@ -281,17 +281,17 @@ try {
   const started = printerLog.split('\n').find((l) => l.includes('cmd 128') && l.includes('cc-retake.gcode'))
   if (!started || !started.includes('"Calibration_switch":0')) throw new Error(`retake job not started as expected: ${started}`)
   await bed.locator('.bedreport').screenshot({ path: `${out}/bed-retake.png` })
-  ok('wipe and retake a point: job uploaded and started without levelling, new readings judged')
+  ok('retake a point: job uploaded and started without levelling, new readings judged')
 
   await bed.getByRole('button', { name: 'Close' }).click()
   await bed.locator('summary', { hasText: 'Re-level the bed' }).click()
-  await bed.getByRole('button', { name: 'Re-level now (cold)' }).click()
+  await bed.getByRole('button', { name: 'Re-level now' }).click()
   await bed.getByRole('button', { name: 'Start levelling' }).click()
   await bed.locator('.job', { hasText: 'Re-level' }).waitFor()
   await bed.waitForFunction(() => /Finished|Read again/.test(document.querySelector('.job')?.textContent ?? ''), null, { timeout: 90000 })
   const lv = printerLog.split('\n').find((l) => l.includes('cmd 128') && l.includes('cc-level-only.gcode'))
   if (!lv || !lv.includes('"Calibration_switch":1')) throw new Error(`level-only job not started with levelling: ${lv}`)
-  ok('re-level (cold): level-only job started with auto-levelling and followed to the end')
+  ok('re-level: level-only job started with auto-levelling and followed to the end')
   await bed.close()
 
   const wide = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 })

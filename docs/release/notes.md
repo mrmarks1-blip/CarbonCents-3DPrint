@@ -1,6 +1,26 @@
 A phone-first control app for the Elegoo Centauri Carbon. It talks to the printer directly on your
 local network: no cloud account, no relay server, no telemetry.
 
+## New in v0.2.6
+
+Includes v0.2.4 and v0.2.5, which were not released separately.
+
+- **Re-level from the bed report** (Care tab): runs the printer's normal auto-levelling without
+  printing (it heats the bed to 60 °C and the nozzle, purges, wipes, probes), then lifts and parks
+  the head. Or warm the bed for longer first, then re-level, and compare the two runs.
+- **Retake a point**: re-probe a tapped point, or the worst flagged ones, 5 times each. The app reads
+  the new readings back and says whether the first reading was dirt, the bed really is shaped like
+  that, or the point is still noisy. Clean the nozzle tip by hand first: the printer cannot wipe it
+  from a job file.
+- **Probe false triggers named**: touches that stop in mid-air, well above the bed, are counted and
+  blamed on loose bed screws (the probe is four load cells under the bed), not dirt. Both jobs and
+  this check were tested on a real Centauri Carbon.
+- **Sliders need a confirm tap** on the Control tab (speed, flow, fans): nothing is sent until you tap
+  "Set ... to N%", and a swipe that starts on a slider scrolls the page.
+- **Version and build shown in Settings**, so it is clear which copy is installed.
+- Bed map labelled BACK / FRONT / LEFT / RIGHT; maintenance counters start from the printer's
+  existing hours on first sync instead of showing everything overdue.
+
 ## New in v0.2.3
 
 - **Bed levelling report in the app** (Care tab, Android app, OpenCentauri-patched firmware): each

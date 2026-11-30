@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { OFF_MM, advice, axis, canRead, diffRuns, explainPoint, judgeRetake, problemAreas, readReport, retakeResults, when, type ProbePoint, type Report, type Run } from '../features/bedmesh'
-import { MAX_RETAKE, PROBE_C, SAMPLES, WIPE_C, busy as jobBusy, clearJob, job, relevel, retake, snaps, snapshot, type Pt } from '../features/levelling'
+import { MAX_RETAKE, PROBE_C, SAMPLES, busy as jobBusy, clearJob, job, relevel, retake, snaps, snapshot, type Pt } from '../features/levelling'
 import { soak, soakLeft } from '../features/prep'
 import { act, activeHost, ask, conn, info, log, state } from '../store'
 
@@ -101,7 +101,7 @@ export function BedReport() {
     ? (() => {
         const all = rep.mesh!.rows.flat()
         const avg = all.reduce((a, b) => a + b, 0) / all.length
-        return rep.mesh!.rows.flatMap((row, j) => row.map((v, i) => ({ x: i, y: j, z: v, rel: v - avg, retries: 0, spread: 0 })))
+        return rep.mesh!.rows.flatMap((row, j) => row.map((v, i) => ({ x: i, y: j, z: v, rel: v - avg, retries: 0, spread: 0, falseTriggers: 0 })))
       })()
     : []
 
@@ -143,7 +143,7 @@ export function BedReport() {
                   {explainPoint(run.points[picked], axis(run.points, 'x'), axis(run.points, 'y')).map((l) => <p>{l}</p>)}
                   {shown === 0 && (
                     <button class="btn sm" disabled={blocked} onClick={() => confirmRetake([run.points[picked]])}>
-                      Wipe the nozzle and retake this point
+                      Retake this point
                     </button>
                   )}
                 </div>
@@ -152,7 +152,7 @@ export function BedReport() {
               {diff.length > 0 && (
                 <>
                   <b class="small">Change since the run before</b>
-                  <p class="dim small">Near 0 everywhere means the mesh is repeatable. Level once cold and once after a warm-up, then compare here.</p>
+                  <p class="dim small">Near 0 everywhere means the mesh is repeatable. Level now and again after a longer warm-up, then compare here.</p>
                   <Heatmap points={diff} span={0.1} label="Change since the previous run" flagOff={false} />
                 </>
               )}
@@ -196,10 +196,10 @@ function suspects(run: Run): ProbePoint[] {
 async function confirmRetake(points: Pt[]) {
   const where = points.map((p) => `X ${p.x.toFixed(0)} Y ${p.y.toFixed(0)}`).join(', ')
   const yes = await ask({
-    title: `Wipe and retake ${points.length} point${points.length > 1 ? 's' : ''}?`,
+    title: `Retake ${points.length} point${points.length > 1 ? 's' : ''}?`,
     body:
-      `The printer will home, heat the nozzle to ${WIPE_C} °C, wipe it on its wiper, cool towards ${PROBE_C} °C and probe ${where}, ${SAMPLES} times each. Nothing is printed and the bed is not heated. ` +
-      'Experimental: this has not been run on a real printer yet. Clear the plate and stay near the printer; Stop on the touchscreen or in the app ends it.',
+      `The printer will home, heat the nozzle to ${PROBE_C} °C and probe ${where}, ${SAMPLES} times each. Nothing is printed and the bed is not heated. ` +
+      'It cannot wipe the nozzle first, so clean the nozzle tip and that spot on the plate by hand beforehand. Stop on the touchscreen or in the app ends it.',
     ok: 'Start the retake',
   })
   if (yes) retake(points)
@@ -210,7 +210,7 @@ function RetakeFlagged({ run, disabled }: { run: Run; disabled: boolean }) {
   if (!pts.length) return null
   return (
     <button class="btn sm" disabled={disabled} onClick={() => confirmRetake(pts)}>
-      Wipe the nozzle and retake the {pts.length} worst point{pts.length > 1 ? 's' : ''}
+      Retake the {pts.length} worst point{pts.length > 1 ? 's' : ''}
     </button>
   )
 }
@@ -218,23 +218,23 @@ function RetakeFlagged({ run, disabled }: { run: Run; disabled: boolean }) {
 function Relevel({ disabled }: { disabled: boolean }) {
   const [bed, setBed] = useState(60)
   const [mins, setMins] = useState(10)
-  const cold = async () =>
+  const now = async () =>
     (await ask({
-      title: 'Re-level now (cold bed)?',
-      body: 'Starts a level-only job: the printer runs its normal auto-levelling (heats the nozzle, wipes it, probes the whole bed), then stops without printing. The bed is not heated. Clear the plate first. Experimental: the level-only job has not been run on a real printer yet.',
+      title: 'Re-level now?',
+      body: 'Starts a level-only job: the printer runs its normal auto-levelling (heats the bed to 60 °C and the nozzle, purges, wipes, probes the whole bed), then lifts the head, parks it and stops without printing. Takes about 25 minutes. Clear the plate first.',
       ok: 'Start levelling',
     })) && relevel(null)
   const warm = async () =>
     (await ask({
       title: `Warm up to ${bed} °C, then re-level?`,
-      body: `Heats the bed to ${bed} °C, waits ${mins} min for the plate to settle, then runs the printer's normal auto-levelling without printing. Keep the app open during the warm-up. Clear the plate first. Experimental: the level-only job has not been run on a real printer yet.`,
+      body: `Heats the bed to ${bed} °C, waits ${mins} min for the plate to settle, then runs the printer's normal auto-levelling without printing. Keep the app open during the warm-up. Clear the plate first.`,
       ok: 'Start the warm-up',
     })) && relevel({ bed, minutes: mins })
   return (
     <details class="relevel">
-      <summary class="small"><b>Re-level the bed</b>{' '}(cold, or after a warm-up)</summary>
-      <p class="dim small">Level once cold and once warm, then compare the two under "Change since the run before". The report reads itself again when a run finishes.</p>
-      <button class="btn sm" disabled={disabled} onClick={cold}>Re-level now (cold)</button>
+      <summary class="small"><b>Re-level the bed</b>{' '}(now, or after a longer warm-up)</summary>
+      <p class="dim small">The printer always heats the bed to 60 °C to level. A longer warm-up first lets the plate settle at your printing temperature; compare the two under "Change since the run before". The report reads itself again when a run finishes.</p>
+      <button class="btn sm" disabled={disabled} onClick={now}>Re-level now</button>
       <div class="row tight">
         <label class="field grow small">Bed °C
           <select value={bed} onChange={(e) => setBed(+e.currentTarget.value)}>{[55, 60, 70, 80, 90].map((t) => <option value={t}>{t}</option>)}</select>

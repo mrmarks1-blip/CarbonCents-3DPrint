@@ -1,27 +1,27 @@
-// Re-level and "wipe and retake" jobs, driven from the bed report.
+// Re-level and retake jobs, driven from the bed report.
 //
 // The LAN protocol has no command to probe or wipe, so each job is a tiny
 // G-code file the app uploads and starts like a print:
 //
 // - Re-level: an empty file started with auto-levelling on. The printer runs its
-//   own levelling routine (the same one as before any print) and then has
-//   nothing to print. Warm mode reuses the warm-up from prep.ts first.
-// - Retake: home, soften and wipe the nozzle (M729, the firmware's own nozzle
-//   clean), then PROBE_ACCURACY at each chosen point. The firmware is built from
-//   Klipper code and contains these commands; the readings land in the same
-//   log the bed report reads.
+//   own levelling routine (the same one as before any print: it heats the bed
+//   to 60 °C and the nozzle to 250 °C, purges, wipes, probes), then the file lifts
+//   and parks the head. Warm mode reuses the warm-up from prep.ts first.
+// - Retake: home, heat to the probing temperature, then PROBE_ACCURACY at each
+//   chosen point. The readings land in the same log the bed report reads. M729
+//   (nozzle wipe) does nothing from a job file, so there is no wipe.
 //
-// EXPERIMENTAL: neither job has been run on a real printer yet. The UI says so
-// and asks before starting; the printer's own Stop works as for any print.
+// Both were run on a real printer (Nov 2026). The UI asks before starting; the
+// printer's own Stop works as for any print.
 import { effect, signal } from '@preact/signals'
-import { MAX_RETAKE, PROBE_C, SAMPLES, WIPE_C, relevelGcode, retakeGcode, type Pt } from './bedmesh'
+import { MAX_RETAKE, PROBE_C, SAMPLES, relevelGcode, retakeGcode, type Pt } from './bedmesh'
 import type { FileEntry, StartOptions } from '../printer/types'
 import { act, backend, conn, log, settings, state } from '../store'
 import { cameraElement, camLive } from './camera'
 import { notify } from './notify'
 import { soak, startWithWarmup } from './prep'
 
-export { MAX_RETAKE, PROBE_C, SAMPLES, WIPE_C, type Pt }
+export { MAX_RETAKE, PROBE_C, SAMPLES, type Pt }
 
 export interface Snap {
   label: string
@@ -109,7 +109,7 @@ export async function relevel(warm: { bed: number; minutes: number } | null) {
   }
 }
 
-/** Wipe the nozzle, then probe the given points again. */
+/** Probe the given points again. */
 export async function retake(points: Pt[]) {
   if (busy() || conn.value !== 'connected' || !points.length) return
   const pts = points.slice(0, MAX_RETAKE)
@@ -118,8 +118,8 @@ export async function retake(points: Pt[]) {
   job.value = { kind: 'retake', warm: false, points: pts, startedAt: Date.now(), phase: 'uploading', seenActive: false, message: 'Uploading the retake job…' }
   const file = await send('cc-retake.gcode', retakeGcode(pts))
   if (!file) return fail('Retake: the job file could not be uploaded.')
-  if (!(await act(`Wipe and retake ${pts.length} point(s)`, (b) => b.start(file, opts(false))))) return fail('Retake: the printer did not start the job.')
-  job.value = { ...job.value!, phase: 'running', startedAt: Date.now(), message: `Homing, wiping the nozzle at ${WIPE_C} °C, then probing ${pts.length} point(s) ${SAMPLES}× each.` }
+  if (!(await act(`Retake ${pts.length} point(s)`, (b) => b.start(file, opts(false))))) return fail('Retake: the printer did not start the job.')
+  job.value = { ...job.value!, phase: 'running', startedAt: Date.now(), message: `Homing, heating the nozzle to ${PROBE_C} °C, then probing ${pts.length} point(s) ${SAMPLES}× each.` }
 }
 
 export function clearJob() {

@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 PROBE = re.compile(r"\[probe\]\[\d+\]\[\w+\]\[(\d+)\]:probe at (-?[\d.]+),\s*(-?[\d.]+) is z=(-?[\d.]+)")
 RETRY = re.compile(r"\[probe\]\[\d+\]\[\w+\]\[(\d+)\]:.*exceed tolerance.*MAX:\s*(-?[\d.]+)\s+MIN:\s*(-?[\d.]+)(?:.*tolerance:\s*(-?[\d.]+))?")
 RUN_GAP_MS = 120_000  # probes further apart than this belong to different runs
+FALSE_MM = 0.3  # keep in step with src/features/bedmesh.ts
 MIN_POINTS = 9  # fewer distinct points: a Z home / single probe, not a levelling run
 LOG_FILES = ["/board-resource/log1", "/board-resource/log2"]  # log1 is the older, full one
 
@@ -117,6 +118,8 @@ def split_runs(events):
             continue
         for p in pts.values():
             p["z"] = statistics.median(p["samples"][-3:])  # the samples the firmware settled on
+            # Touches far above that stopped in mid-air: a probe false trigger (loose bed screws), not dirt.
+            p["false_triggers"] = sum(1 for z in p["samples"] if z > p["z"] + FALSE_MM)
         out.append({"t0": r[0][1], "t1": r[-1][1], "points": list(pts.values()), "this_boot": b == boot})
     return out
 
@@ -172,6 +175,7 @@ def analyse(run):
         edge_minus_centre=statistics.fmean(p["z"] for p in edge) - statistics.fmean(p["z"] for p in centre),
         retried=[p for p in pts if p["retries"]],
         worst_spread=max((p["spread"] for p in pts), default=0.0),
+        false_triggers=sum(p["false_triggers"] for p in pts),
     )
     return run
 
@@ -192,6 +196,12 @@ def advice(runs):
     if not runs:
         return ["No levelling runs were found in the log. Run auto-levelling once (touchscreen, or start a print with it on), then run this again."]
     last = runs[-1]
+    if last["false_triggers"]:
+        tips.append(
+            f"{last['false_triggers']} touch(es) in the latest run stopped in mid-air, well above the bed: the probe fired before the nozzle "
+            "reached the plate. That is not dirt. The probe is four load cells under the bed, so a loose bed or frame screw lets them pick up "
+            "vibration. Check and tighten the bed screws, then re-level (Elegoo wiki: \"Leveling sensor data collection error\")."
+        )
     if last["retried"]:
         tips.append(
             f"{len(last['retried'])} of {len(last['points'])} points needed retries in the latest run (worst disagreement {last['worst_spread']:.3f} mm). "

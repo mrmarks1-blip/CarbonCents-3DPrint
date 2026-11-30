@@ -14,6 +14,8 @@ export interface ProbePoint {
   retries: number
   /** Worst disagreement between samples when it retried, mm. */
   spread: number
+  /** Touches that stopped well above the point's height: the probe fired in mid-air. */
+  falseTriggers: number
 }
 export interface Run {
   /** False for runs logged before the printer last restarted (their clock time is unknown). */
@@ -25,6 +27,8 @@ export interface Run {
   edgeMinusCentre: number
   retried: ProbePoint[]
   worstSpread: number
+  /** Mid-air touches across the whole run. */
+  falseTriggers: number
 }
 /** A short burst of probing at a few points: a retake job, Z homing, or a manual probe. */
 export interface Spot {
@@ -49,6 +53,10 @@ export interface Report {
 const PROBE = /\[probe\]\[\d+\]\[\w+\]\[(\d+)\]:probe at (-?[\d.]+),\s*(-?[\d.]+) is z=(-?[\d.]+)/
 const RETRY = /\[probe\]\[\d+\]\[\w+\]\[(\d+)\]:.*exceed tolerance.*MAX:\s*(-?[\d.]+)\s+MIN:\s*(-?[\d.]+)/
 const RUN_GAP_MS = 120_000
+// A touch this far above where the point settled stopped in mid-air: the load
+// cells under the bed fired without the nozzle reaching the plate. On a real
+// printer these came from loose bed screws, not dirt (contributor notes).
+export const FALSE_MM = 0.3
 const MIN_POINTS = 9
 const key = (x: number, y: number) => `${x.toFixed(1)},${y.toFixed(1)}`
 const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / Math.max(1, v.length)
@@ -121,8 +129,11 @@ export function splitRuns(events: Ev[]): Run[] {
       }
     }
     if (pts.size < MIN_POINTS) continue // a Z home or single probe, not a levelling run
-    const points: ProbePoint[] = [...pts.values()].map((p) => ({ x: p.x, y: p.y, z: median(p.samples.slice(-3)), rel: 0, retries: p.retries, spread: p.spread }))
-    runs.push(analyse({ thisBoot: b === boot, t0: g[0].t, t1: g[g.length - 1].t, points, range: 0, edgeMinusCentre: 0, retried: [], worstSpread: 0 }))
+    const points: ProbePoint[] = [...pts.values()].map((p) => {
+      const z = median(p.samples.slice(-3))
+      return { x: p.x, y: p.y, z, rel: 0, retries: p.retries, spread: p.spread, falseTriggers: p.samples.filter((s) => s > z + FALSE_MM).length }
+    })
+    runs.push(analyse({ thisBoot: b === boot, t0: g[0].t, t1: g[g.length - 1].t, points, range: 0, edgeMinusCentre: 0, retried: [], worstSpread: 0, falseTriggers: 0 }))
   }
   return runs
 }
@@ -154,7 +165,7 @@ export function retakeResults(spots: Spot[], bootEpoch: number | null, since: nu
 /** What a retake says about a point, compared with the levelling run. */
 export function judgeRetake(runZ: number, s: Spot) {
   const change = s.z - runZ
-  const noisy = s.spread > 0.02
+  const noisy = s.spread > 0.05 // a clean point on a real printer spread 0.038 mm over 5 readings
   if (noisy) return `The ${s.samples.length} new readings still disagree by ${s.spread.toFixed(3)} mm: something is still on the nozzle or the plate here. Wipe the plate spot and the nozzle by hand and retake.`
   if (Math.abs(change) > 0.05) return `The new readings agree with each other but differ from the levelling run by ${change >= 0 ? '+' : ''}${change.toFixed(3)} mm: the original reading was probably dirt. Re-level so the mesh uses clean readings.`
   return `The new readings agree with each other and with the levelling run (${change >= 0 ? '+' : ''}${change.toFixed(3)} mm): the reading is real and the bed is shaped like that here. Look under the plate for grit, or leave it to the mesh to compensate.`
@@ -173,6 +184,7 @@ function analyse(r: Run): Run {
   r.edgeMinusCentre = mean(edge.map((p) => p.z)) - mean((centre.length ? centre : r.points).map((p) => p.z))
   r.retried = r.points.filter((p) => p.retries > 0)
   r.worstSpread = Math.max(0, ...r.points.map((p) => p.spread))
+  r.falseTriggers = r.points.reduce((n, p) => n + p.falseTriggers, 0)
   return r
 }
 
@@ -181,7 +193,7 @@ export const axis = (pts: { x: number; y: number }[], k: 'x' | 'y') => [...new S
 /** Latest minus previous at points both probed, each relative to its own average. */
 export function diffRuns(a: Run, b: Run): ProbePoint[] {
   const prev = new Map(a.points.map((p) => [key(p.x, p.y), p.rel]))
-  return b.points.filter((p) => prev.has(key(p.x, p.y))).map((p) => ({ ...p, rel: p.rel - prev.get(key(p.x, p.y))!, retries: 0, spread: 0 }))
+  return b.points.filter((p) => prev.has(key(p.x, p.y))).map((p) => ({ ...p, rel: p.rel - prev.get(key(p.x, p.y))!, retries: 0, spread: 0, falseTriggers: 0 }))
 }
 
 /** A Klipper-style `points =` block, or JSON holding a 2-D number grid. */
@@ -210,6 +222,11 @@ export function advice(runs: Run[], latest = true): string[] {
   if (!runs.length) return ['No levelling runs were found in the log. Run auto-levelling once (touchscreen, or start a print with it on), then read the report again.']
   const tips: string[] = []
   const last = runs[runs.length - 1]
+  if (last.falseTriggers)
+    tips.push(
+      `${last.falseTriggers} touch${last.falseTriggers > 1 ? 'es' : ''} in ${latest ? 'the latest' : 'this'} run stopped in mid-air, well above the bed: the probe fired before the nozzle reached the plate. ` +
+        'That is not dirt. The probe is four load cells under the bed, so a loose bed or frame screw lets them pick up vibration. Check and tighten the bed screws, then re-level (Elegoo wiki: "Leveling sensor data collection error").',
+    )
   if (last.retried.length)
     tips.push(
       `${last.retried.length} of ${last.points.length} points needed retries in ${latest ? 'the latest' : 'this'} run (worst disagreement ${last.worstSpread.toFixed(3)} mm). ` +
@@ -337,6 +354,8 @@ export function explainPoint(p: ProbePoint, xs: number[], ys: number[]) {
         ? 'Low spot: the first layer here gets less squish and is the likeliest place for PETG to lift. Look for grit under the plate here or a plate edge not sitting flat.'
         : 'High spot: the nozzle gets close here, which can scrape or over-squish. Look for debris on top of the plate or a bump under it.',
     )
+  if (p.falseTriggers)
+    lines.push(`${p.falseTriggers} touch${p.falseTriggers > 1 ? 'es' : ''} here stopped in mid-air, more than ${FALSE_MM} mm above the final reading: a probe false trigger, not dirt. Loose bed screws are the usual cause.`)
   if (p.retries)
     lines.push(
       `The probe retried ${p.retries}× here because its readings disagreed by up to ${p.spread.toFixed(3)} mm (it allows 0.015 mm). Usually filament on the nozzle tip or something on the plate at this spot.`,
@@ -347,8 +366,7 @@ export function explainPoint(p: ProbePoint, xs: number[], ys: number[]) {
 
 // ---- Job files for re-levelling and retakes (see levelling.ts) -------------
 
-export const WIPE_C = 170 // nozzle temperature for wiping: soft enough to clear PLA/PETG strings
-export const PROBE_C = 140 // probing temperature: warm, but too cool to ooze
+export const PROBE_C = 140 // probing temperature: warm, but too cool to ooze (the firmware's own pre-heat)
 export const SAMPLES = 5
 export const MAX_RETAKE = 8
 const PARK = 'G1 X202 Y264.5 F6000' // where the toolhead rests when idle (back right)
@@ -358,22 +376,15 @@ export interface Pt {
   y: number
 }
 
-/** An empty job: started with auto-levelling on, the printer levels and stops. */
+/** Started with auto-levelling on: the printer levels, then this lifts and parks the head and stops. */
 export function relevelGcode() {
-  return ['; Centauri Control: level only, nothing is printed.', '; Started with auto-levelling on; the printer levels, then finds no moves.', 'M400', ''].join('\n')
+  return ['; Centauri Control: level only, nothing is printed.', '; Started with auto-levelling on; after levelling, lift clear of the bed and park.', 'G90', 'G1 Z10 F600', PARK, 'M400', ''].join('\n')
 }
 
-/** Home, wipe, then probe each point several times. */
+/** Home, heat to the probing temperature, then probe each point several times.
+ *  No wipe: M729 does nothing when run from a job file (tested on a real printer). */
 export function retakeGcode(points: Pt[], samples = SAMPLES) {
-  const g = [
-    `; Centauri Control: wipe the nozzle, then re-probe ${points.length} point(s). Nothing is printed.`,
-    'G90',
-    'G28',
-    `M109 S${WIPE_C} ; soften anything on the nozzle tip`,
-    'M729 ; nozzle clean on the wiper',
-    `M104 S${PROBE_C}`,
-    'G4 P20000 ; let it cool towards the probing temperature',
-  ]
+  const g = [`; Centauri Control: re-probe ${points.length} point(s). Nothing is printed.`, 'G90', 'G28', `M109 S${PROBE_C}`]
   for (const p of points.slice(0, MAX_RETAKE))
     g.push('G1 Z5 F600', `G1 X${p.x.toFixed(1)} Y${p.y.toFixed(1)} F6000`, `PROBE_ACCURACY SAMPLES=${samples}`)
   g.push('G1 Z10 F600', PARK, 'M104 S0', 'M400', '')

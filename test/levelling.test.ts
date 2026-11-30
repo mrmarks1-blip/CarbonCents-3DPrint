@@ -5,12 +5,15 @@ import { MAX_RETAKE, relevelGcode, retakeGcode } from '../src/features/bedmesh'
 const line = (t: number, x: number, y: number, z: number) => `[probe][174][Debug][${t}]:probe at ${x.toFixed(3)},${y.toFixed(3)} is z=${z.toFixed(6)}`
 
 describe('job files', () => {
-  it('level-only job has no moves or heating of its own', () => {
-    expect(relevelGcode()).not.toMatch(/^(G0|G1|G28|M104|M109|M140|M190)\b/m)
+  it('level-only job only lifts and parks after levelling: no homing or heating', () => {
+    const g = relevelGcode()
+    expect(g).not.toMatch(/^(G28|M104|M109|M140|M190)\b/m)
+    expect(g.indexOf('G1 Z10')).toBeLessThan(g.indexOf('X202')) // lift before moving across the bed
   })
-  it('retake job homes, wipes, then probes each point, and cools at the end', () => {
+  it('retake job homes, heats to the probing temperature, then probes each point, and cools at the end', () => {
     const g = retakeGcode([{ x: 246, y: 246 }, { x: 20, y: 65.2 }])
-    const order = ['G28', 'M109 S170', 'M729', 'X246.0 Y246.0', 'PROBE_ACCURACY', 'X20.0 Y65.2', 'M104 S0']
+    expect(g).not.toMatch(/M729/) // ignored from a job file on the real printer
+    const order = ['G28', 'M109 S140', 'X246.0 Y246.0', 'PROBE_ACCURACY', 'X20.0 Y65.2', 'M104 S0']
     let at = -1
     for (const k of order) {
       const i = g.indexOf(k, at + 1)
@@ -54,5 +57,6 @@ describe('retake results', () => {
     expect(judgeRetake(0.3, s)).toMatch(/probably dirt/)
     expect(judgeRetake(0.39, s)).toMatch(/reading is real/)
     expect(judgeRetake(0.4, { ...s, spread: 0.08 })).toMatch(/still disagree/)
+    expect(judgeRetake(0.4, { ...s, spread: 0.038 })).not.toMatch(/still disagree/) // a real clean point
   })
 })

@@ -102,3 +102,37 @@ describe('problem areas', () => {
     expect(t).toMatch(/retried 1×/)
   })
 })
+
+describe('probe false triggers', () => {
+  // A 25-point run where one point first stops in mid-air (near the 2 mm start height),
+  // retries, then settles at the bed. Seen on a real printer with loose bed screws.
+  const L: string[] = []
+  let t = 2_000_000
+  for (const y of [20, 65, 110, 155, 200])
+    for (const x of [20, 65, 110, 155, 200]) {
+      const at = (z: number) => L.push(`[probe][174][Debug][${(t += 900)}]:probe at ${x.toFixed(3)},${y.toFixed(3)} is z=${z.toFixed(6)}`)
+      if (x === 110 && y === 110) {
+        at(1.95)
+        L.push(`[probe][310][Debug][${t}]:PrinterProbe samples exceed tolerance. Retrying... MAX:1.950000 MIN:-2.100000 samples_tolerance:0.010000`)
+        at(-2.1)
+        at(-2.1)
+        at(-2.1)
+      } else {
+        at(-2.1)
+        at(-2.1)
+      }
+    }
+  const run = splitRuns(parseProbes(L.join('\n')))[0]
+
+  it('counts mid-air touches without moving the point', () => {
+    const p = run.points.find((q) => q.x === 110 && q.y === 110)!
+    expect(p.z).toBeCloseTo(-2.1, 6)
+    expect(p.falseTriggers).toBe(1)
+    expect(run.falseTriggers).toBe(1)
+  })
+  it('blames loose bed screws, not dirt', () => {
+    expect(advice([run]).join(' ')).toMatch(/stopped in mid-air.*bed screws/)
+    const p = run.points.find((q) => q.falseTriggers)!
+    expect(explainPoint(p, [20, 65, 110, 155, 200], [20, 65, 110, 155, 200]).join(' ')).toMatch(/false trigger/)
+  })
+})

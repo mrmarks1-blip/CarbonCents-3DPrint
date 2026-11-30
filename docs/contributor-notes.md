@@ -144,13 +144,31 @@ How it works, and why:
   `BED_MESH_CALIBRATE` (fast/normal; the log shows `cmd_G29` and profile `besh_profile_standard_default`),
   `PROBE`, `PROBE_ACCURACY` (logs "PROBE_ACCURACY at X:%.3f Y:%.3f Z:%.3f (samples=%d ..."), `QUERY_PROBE`,
   `PROBE_CALIBRATE`, `PROBE_BY_STEP`, `G30`, `G31`, `M729` / `WIPE_NOZZLE` (nozzle clean; the filament-load routine
-  calls `M729` between purges), `BED_MESH_CLEAR` / `_OUTPUT` / `_MAP` / `_OFFSET`. Whether a job *file* may use the
-  extended (non-G/M) commands is **not tested**.
-- **Bed report jobs (experimental, `src/features/levelling.ts`).** Re-level uploads an empty `cc-level-only.gcode` and
-  starts it with `Calibration_switch: 1` (only known commands). Retake uploads `cc-retake.gcode`: `G28`, `M109 S170`,
-  `M729`, `M104 S140`, then `PROBE_ACCURACY SAMPLES=5` at each point, read back from the `[probe] probe at` log lines.
-  Neither has run on a real printer yet. First real test: retake one point with the owner watching, then check the
-  log for the probe lines and for any "unknown command" message.
+  calls `M729` between purges), `BED_MESH_CLEAR` / `_OUTPUT` / `_MAP` / `_OFFSET`. A job *file* may use
+  `PROBE_ACCURACY` (tested); `M729` from a file does nothing (tested).
+- **Bed report jobs (`src/features/levelling.ts`), run on the real printer 2026-11-30.** Re-level uploads
+  `cc-level-only.gcode` and starts it with `Calibration_switch: 1`. The stock levelling then heats the bed to 60 °C
+  and the nozzle to 250 °C, purges at X202 Y264.5, wipes, and probes a 6×6 grid (about 25 min), so there is no
+  "cold" re-level. The file itself only lifts to Z10 and parks; without that the head stopped at X10 Y10 Z1.2.
+  Retake uploads `cc-retake.gcode`: `G28`, `M109 S140`, then `PROBE_ACCURACY SAMPLES=5` at each point.
+  - `PROBE_ACCURACY` works from a job file; its readings land in `log2` as normal `probe at` lines.
+  - `M729` (nozzle wipe) does **nothing** from a job file (owner watched; nothing in the log). It probably needs the
+    firmware's own context. So retakes cannot wipe; the UI asks the owner to clean the tip by hand.
+  - The firmware pre-heats the nozzle to 140 °C before any file, and shows "Printing completed" afterwards.
+  - The status `CurrenCoord` does not update while firmware macros run.
+  - 5 readings at one clean point spread 0.038 mm, so the retake "still disagree" limit is 0.05 mm.
+- **The probe is four load cells (HX711s) under the bed corners**, not in the toolhead (`[hx711s] count: 4` in
+  `/board-resource/printer.cfg`; `samples_tolerance 0.01`, up to 20 retries). Each touch logs
+  `ProbeCheckTriggerStart` / `Stop` under `[HX711]`; a real touch takes about 1.6 s.
+- **Mid-air false triggers came from loose bed screws.** One re-level had 74 of 324 touches stop near the 2 mm start
+  height (some within 64–96 ms), getting worse over the run; a cold front/back test had none. After the owner
+  tightened the bed and frame screws, two full runs had 0 false triggers in 104 and 114 touches, and the two meshes
+  agreed within 0.05 mm. Elegoo's own fix for error 502 is the same (wiki: "Leveling sensor data collection error";
+  also OpenCentauri/cosmos#165). The bed report now counts touches more than 0.3 mm above a point's final reading
+  as false triggers and points at the screws, not dirt.
+- **This printer's bed is about 0.8 mm lower at the front than the back**, steady across runs; the three Z lead
+  screws measured equal (about 21 mm, ruler). The mesh absorbs it. The `retransmit ttyS4` and
+  `sent_time is zero strain_gauge_mcu` log lines appear during runs but did not line up with bad touches.
 
 ## 6. Known problems in the app
 
